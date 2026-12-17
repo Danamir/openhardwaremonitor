@@ -363,6 +363,9 @@ namespace OpenHardwareMonitor.Hardware.HDD {
       this.driveNumber = driveNumber;
     }
 
+    public IReadOnlyCollection<byte> AttributeIdentifiers { get; set; } =
+      Array.Empty<byte>();
+
     public bool IsValid {
       get { return true; }
     }

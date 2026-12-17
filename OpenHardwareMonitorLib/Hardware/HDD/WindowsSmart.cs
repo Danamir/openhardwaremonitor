@@ -11,6 +11,7 @@
 */
 
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
@@ -236,6 +237,9 @@ namespace OpenHardwareMonitor.Hardware.HDD {
     public bool IsValid {
       get { return !handle.IsInvalid; }
     }
+
+    public IReadOnlyCollection<byte> AttributeIdentifiers { get; set; } =
+      Array.Empty<byte>();
 
     public void Close() {
       Dispose(true);

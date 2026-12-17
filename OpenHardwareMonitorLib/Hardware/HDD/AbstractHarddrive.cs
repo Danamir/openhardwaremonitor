@@ -16,6 +16,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
 using OpenHardwareMonitor.Collections;
 using OpenHardwareMonitorLib;
 
@@ -35,6 +37,12 @@ namespace OpenHardwareMonitor.Hardware.HDD {
     };
     
     private readonly ISmart smart;
+
+    // Entries of the SMART attribute table; other data follows it
+    private const int SMART_TABLE_SIZE = 30;
+    // The SMART reads often fail (ERROR_BUSY) while the drive is busy
+    private const int SMART_ATTEMPTS = 5;
+    private const int SMART_RETRY_DELAY = 100; // ms
 
     private IList<SmartAttribute> smartAttributes;
     private IDictionary<SmartAttribute, Sensor> sensors;
@@ -57,15 +65,12 @@ namespace OpenHardwareMonitor.Hardware.HDD {
 
       string name = null;
       string firmwareRevision = null;
-      DriveAttributeValue[] values = { };
       IEnumerable<string> logicalDrives = WindowsStorage.GetLogicalDrives(info.Index);
 
       if (smart.IsValid) {
         bool nameValid = smart.ReadNameAndFirmwareRevision(out name, out firmwareRevision);
-        bool smartEnabled = smart.EnableSmart();
-
-        if (smartEnabled)
-          values = smart.ReadSmartData();
+        smart.AttributeIdentifiers =
+          GetAttributeIdentifiers(smart, info, settings);
 
         if (!nameValid) {
           name = null;
@@ -122,14 +127,7 @@ namespace OpenHardwareMonitor.Hardware.HDD {
         // check if all required attributes are present
         bool allRequiredAttributesFound = true;
         foreach (var requireAttribute in requiredAttributes) {
-          bool adttributeFound = false;
-          foreach (DriveAttributeValue value in values) {
-            if (value.Identifier == requireAttribute.AttributeId) {
-              adttributeFound = true;
-              break;
-            }
-          }
-          if (!adttributeFound) {
+          if (!smart.AttributeIdentifiers.Contains(requireAttribute.AttributeId)) {
             allRequiredAttributesFound = false;
             break;
           }
@@ -155,6 +153,49 @@ namespace OpenHardwareMonitor.Hardware.HDD {
       return null;
     }
 
+    // Identifiers of the SMART attributes of the drive. The type of the drive
+    // and the sensors depend on them, and so do the sensor identifiers, under
+    // which the plot settings and the history are stored. So they are kept in
+    // the settings, for the times when the drive is too busy to answer.
+    private static IReadOnlyCollection<byte> GetAttributeIdentifiers(
+      ISmart smart, StorageInfo info, ISettings settings)
+    {
+      string drive = Regex.Replace(info.Name + " " + info.Serial,
+        "[^A-Za-z0-9]+", "_");
+      string key = "/smart/" + drive + "/attributes";
+      byte[] stored = ParseIdentifiers(settings.GetValue(key, null));
+
+      // no need to insist when the attributes are known
+      int attempts = stored.Length > 0 ? 1 : SMART_ATTEMPTS;
+      for (int i = 0; i < attempts; i++) {
+        if (i > 0)
+          Thread.Sleep(SMART_RETRY_DELAY);
+
+        smart.EnableSmart();
+        byte[] identifiers = smart.ReadSmartData().Take(SMART_TABLE_SIZE)
+          .Select(v => v.Identifier).Where(id => id != 0).Distinct().ToArray();
+        if (identifiers.Length > 0) {
+          settings.SetValue(key, string.Join(",", identifiers.Select(
+            id => id.ToString("X2", CultureInfo.InvariantCulture))));
+          return identifiers;
+        }
+      }
+
+      Logging.LogInfo($"Unable to read the SMART data of {info.Name}, " +
+        $"{stored.Length} attributes known from a previous read");
+      return stored;
+    }
+
+    private static byte[] ParseIdentifiers(string value) {
+      List<byte> identifiers = new List<byte>();
+      foreach (string s in (value ?? string.Empty).Split(',')) {
+        if (byte.TryParse(s, NumberStyles.HexNumber,
+          CultureInfo.InvariantCulture, out byte id))
+          identifiers.Add(id);
+      }
+      return identifiers.ToArray();
+    }
+
     protected override sealed void CreateSensors() {
       sensors = new Dictionary<SmartAttribute, Sensor>();
 
@@ -162,20 +203,11 @@ namespace OpenHardwareMonitor.Hardware.HDD {
         IList<Pair<SensorType, int>> sensorTypeAndChannels =
           new List<Pair<SensorType, int>>();
 
-        DriveAttributeValue[] values = smart.ReadSmartData();
-
         foreach (SmartAttribute attribute in smartAttributes) {
           if (!attribute.SensorType.HasValue)
             continue;
 
-          bool found = false;
-          foreach (DriveAttributeValue value in values) {
-            if (value.Identifier == attribute.Identifier) {
-              found = true;
-              break;
-            }
-          }
-          if (!found)
+          if (!smart.AttributeIdentifiers.Contains(attribute.Identifier))
             continue;
 
           Pair<SensorType, int> pair = new Pair<SensorType, int>(

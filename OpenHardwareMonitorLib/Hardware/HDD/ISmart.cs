@@ -9,11 +9,18 @@
 */
 
 using System;
+using System.Collections.Generic;
 
 namespace OpenHardwareMonitor.Hardware.HDD {
 
   internal interface ISmart : IDisposable {
     bool IsValid { get; }
+
+    /// <summary>
+    /// Identifiers of the SMART attributes of the drive, set when it's opened.
+    /// The sensors are created from them, not from another read that may fail.
+    /// </summary>
+    IReadOnlyCollection<byte> AttributeIdentifiers { get; set; }
 
     void Close();
 

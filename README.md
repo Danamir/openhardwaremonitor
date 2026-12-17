@@ -38,7 +38,7 @@ Bugs of the upstream version, fixed in this fork:
 - The app froze when any device was plugged or unplugged, e.g. a game controller disconnecting: each notification reopened the drives and network adapters. It now reacts only to drives and network adapters, once per burst of notifications.
 - NVIDIA: the PCIe throughput was 1024 times too high, and the GPU memory load shared its settings and history with the GPU bus load.
 - The drives' read and write active times were fractions shown as percents.
-
+- A drive that was busy when the monitor started, or when the computer woke up, could lose its plot settings, history and SMART sensors until the next restart: its SMART data couldn't be read, so it was taken for another type of drive. The SMART attributes of each drive are now remembered.
 ## Build
 
 Requires Windows and a .NET SDK with Roslyn 4.14 or later (SDK 10.x, or 9.0.300+).
