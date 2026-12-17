@@ -10,6 +10,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using OpenHardwareMonitor.Hardware;
 
 namespace OpenHardwareMonitor.GUI
@@ -21,6 +22,9 @@ namespace OpenHardwareMonitor.GUI
         private readonly UnitManager unitManager;
         private readonly IHardware hardware;
         private readonly Identifier expandedIdentifier;
+        // the node is created on the UI thread
+        private readonly SynchronizationContext uiContext = SynchronizationContext.Current;
+        private readonly int uiThreadId = Environment.CurrentManagedThreadId;
 
         private List<TypeNode> typeNodes = new List<TypeNode>();
 
@@ -42,8 +46,8 @@ namespace OpenHardwareMonitor.GUI
                 SensorAdded(sensor);
             }
 
-            hardware.SensorAdded += new SensorEventHandler(SensorAdded);
-            hardware.SensorRemoved += new SensorEventHandler(SensorRemoved);
+            hardware.SensorAdded += sensor => RunOnUiThread(() => SensorAdded(sensor));
+            hardware.SensorRemoved += sensor => RunOnUiThread(() => SensorRemoved(sensor));
 
             this.expandedIdentifier = new Identifier(hardware.Identifier, ".expanded");
             base.IsExpanded = settings.GetValue(expandedIdentifier.ToString(), true);
@@ -105,6 +109,17 @@ namespace OpenHardwareMonitor.GUI
                 if (Nodes.Contains(node))
                     Nodes.Remove(node);
             }
+        }
+
+        // Some sensors are only activated by a sensor update, on its background
+        // thread: changing the tree and the plot there would break a paint in
+        // progress (the plot showed "Object reference not set..." for a frame)
+        private void RunOnUiThread(Action action)
+        {
+            if (uiContext == null || Environment.CurrentManagedThreadId == uiThreadId)
+                action();
+            else
+                uiContext.Post(state => action(), null);
         }
 
         private void SensorRemoved(ISensor sensor)
